@@ -54,11 +54,42 @@ function fail(e) { console.error(e); $('bar').style.display = 'none'; $('go').st
 let sh = 0, dl = 0;
 function show() { $('fill').style.width = (dl * 70 + sh * 30) + '%'; $('msg').textContent = dl < 1 ? `${S.dl} ${Math.round(dl * 100)}%` : `${S.sh} ${Math.round(sh * 100)}%`; }
 const ready = new Map(); let hit = 0, late = 0;
+// 网页渲染没有边缘平滑，低精度放大后描边像台阶：在最后合成那一步补上（只改 3D 画面，界面文字不受影响）
+// 平滑每帧要花几毫秒：跟得上才开。连着 1.5 秒跟不上就关，稳了再试着开，每失败一次等更久
+let aaOn = 1;
+function watch() {
+	let last = 0, avg = 16, bad = 0, good = 0, need = 15000;
+	const f = (t) => {
+		requestAnimationFrame(f); const d = t - last; last = t; if (d > 250 || d <= 0) return;      // 切走、加载的长停顿不算
+		avg += (d - avg) * 0.05;
+		if (aaOn) { bad = avg > 19 ? bad + d : 0; if (bad > 1500) { aaOn = 0; good = 0; } }
+		else { good = avg < 17.5 ? good + d : 0; if (good > need) { aaOn = 1; bad = 0; need = Math.min(need * 2, 240000); } }
+	};
+	requestAnimationFrame(f); window.aaStat = () => aaOn;
+}
+const LINE = '	vec4 color = texture(source_color, uv_interp);', MAIN = 'void main() {\n#ifdef USE_MULTIVIEW\n	vec4 color = texture(source_color';
+const smooth = (t) => !t.includes(LINE) || !t.includes(MAIN) ? t : t.replace(LINE, '	vec4 color = edge_aa(uv_interp);').replace(MAIN, `#ifndef USE_MULTIVIEW
+uniform float aa_on;
+vec4 edge_aa(vec2 u) {
+	if (aa_on < 0.5) return textureLod(source_color, u, 0.0);
+	vec2 r = 1.0 / vec2(textureSize(source_color, 0)); const vec3 W = vec3(0.299, 0.587, 0.114);
+	vec4 m = textureLod(source_color, u, 0.0);
+	float a = dot(textureLod(source_color, u + vec2(-r.x, -r.y), 0.0).rgb, W), b = dot(textureLod(source_color, u + vec2(r.x, -r.y), 0.0).rgb, W), c = dot(textureLod(source_color, u + vec2(-r.x, r.y), 0.0).rgb, W), d = dot(textureLod(source_color, u + r, 0.0).rgb, W), e = dot(m.rgb, W);
+	float lo = min(e, min(min(a, b), min(c, d))), hi = max(e, max(max(a, b), max(c, d)));
+	if (hi - lo < max(0.04, hi * 0.125)) return m;
+	vec2 q = vec2(c + d - a - b, a + c - b - d); float k = max((a + b + c + d) * 0.03125, 0.0078125);
+	q = clamp(q / (min(abs(q.x), abs(q.y)) + k), -8.0, 8.0) * r;
+	vec4 x = 0.5 * (textureLod(source_color, u - q / 6.0, 0.0) + textureLod(source_color, u + q / 6.0, 0.0));
+	vec4 y = 0.5 * x + 0.25 * (textureLod(source_color, u - q * 0.5, 0.0) + textureLod(source_color, u + q * 0.5, 0.0));
+	float l = dot(y.rgb, W); return vec4(l < lo || l > hi ? x.rgb : y.rgb, m.a);
+}
+#endif
+` + MAIN);
 function hook(g) {
 	const P = WebGL2RenderingContext.prototype, V = g.VERTEX_SHADER, real = (p) => (p && p.__r) || p;
 	for (const m of ['useProgram', 'getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'uniformBlockBinding', 'getActiveUniform', 'getActiveUniformBlockParameter', 'getActiveUniformBlockName', 'getActiveUniforms', 'getUniformIndices', 'getAttribLocation', 'getActiveAttrib', 'getFragDataLocation', 'getUniform', 'validateProgram', 'getTransformFeedbackVarying', 'isProgram']) { const f = P[m]; g[m] = function (p, x, y) { p = real(p); return x === undefined ? f.call(g, p) : y === undefined ? f.call(g, p, x) : f.call(g, p, x, y); }; }
 	g.createShader = (t) => { const s = P.createShader.call(g, t); s.__k = t; return s; };
-	g.shaderSource = (s, t) => { s.__t = t; P.shaderSource.call(g, s, t); };
+	g.shaderSource = (s, t) => { s.__t = t; P.shaderSource.call(g, s, smooth(t)); };
 	g.compileShader = () => {};      // 先不编：多半用不上
 	const comp = (s) => { if (!s.__c) { s.__c = 1; P.compileShader.call(g, s); } };
 	g.getShaderParameter = (s, k) => { if (k === g.COMPILE_STATUS && !s.__c) return true; return P.getShaderParameter.call(g, s, k); };
@@ -75,6 +106,11 @@ function hook(g) {
 	g.bindFramebuffer = (t, f) => { if (t !== RF) fb = f; P.bindFramebuffer.call(g, t, f); };
 	g.deleteFramebuffer = (f) => { if (f === fb) fb = null; P.deleteFramebuffer.call(g, f); };
 	g.getParameter = (k) => k === ST ? sc : k === D ? fb : P.getParameter.call(g, k);
+	const up = g.useProgram; g.useProgram = (p) => {
+		up.call(g, p); if (!p || !p.__s) return;
+		if (p.__aa === undefined) p.__aa = p.__s.some((s) => s.__t.includes(MAIN)) ? P.getUniformLocation.call(g, p.__r || p, 'aa_on') : null;
+		if (p.__aa) P.uniform1f.call(g, p.__aa, aaOn);
+	};
 	g.deleteProgram = (p) => { if (p && p.__r) P.deleteProgram.call(g, p.__r); P.deleteProgram.call(g, p); };
 }
 // 状态记忆：引擎每帧发七千多条绘图状态指令，大多和上次一样。值没变就不发，顶点设置攒到真正画的时候只补差别
@@ -145,7 +181,7 @@ async function warm() {
 	const ge = g.getExtension.bind(g), se = g.getSupportedExtensions.bind(g); g.getExtension = (n) => /multiview/i.test(n) ? null : ge(n); g.getSupportedExtensions = () => se().filter((n) => !/multiview/i.test(n));
 	for (const e of g.getSupportedExtensions()) if (!/lose_context|debug/i.test(e)) g.getExtension(e);
 	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, seen = new Map(); let run = [], done = 0;
-	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = g.createShader(t); s.__t = src(a); g.shaderSource(s, s.__t); g.compileShader(s); seen.set(k, s); } return s; };
+	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = g.createShader(t); s.__t = src(a); g.shaderSource(s, smooth(s.__t)); g.compileShader(s); seen.set(k, s); } return s; };
 	const limit = touch ? 25000 : 40000, end = ([p, k]) => { if (!g.getProgramParameter(p, g.LINK_STATUS)) return; const L = ready.get(k); if (L) L.push(p); else ready.set(k, [p]); };
 	for (let i = 0; i < n || run.length;) {
 		if (performance.now() - t0 > limit) i = n;      // 太慢就先进游戏，剩下的用到再编
@@ -173,7 +209,7 @@ async function warm() {
 		if (touch) { try { await document.documentElement.requestFullscreen({navigationUI: 'hide'}); await screen.orientation.lock('landscape'); } catch (e) { /* iPhone 不支持，照样能玩 */ } }
 		$('go').style.display = 'none'; $('msg').textContent = S.st; await wait(60);
 		await engine.start({args: ['--main-pack', pack].concat(GODOT_CONFIG.args), canvas: $('canvas')});
-		$('load').style.opacity = 0; await wait(750); $('load').remove(); $('canvas').focus();
+		watch(); $('load').style.opacity = 0; await wait(750); $('load').remove(); $('canvas').focus();
 	} catch (e) { fail(e); }
 })();
 </script>
