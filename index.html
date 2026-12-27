@@ -53,7 +53,7 @@ function fail(e) { console.error(e); $('bar').style.display = 'none'; $('go').st
 // 提前多线程编译全部着色器：在游戏自己的画布里编好，游戏要用同一份源码时直接拿成品，进关不用等
 let sh = 0, dl = 0;
 function show() { $('fill').style.width = (dl * 70 + sh * 30) + '%'; $('msg').textContent = dl < 1 ? `${S.dl} ${Math.round(dl * 100)}%` : `${S.sh} ${Math.round(sh * 100)}%`; }
-const ready = new Map(); let hit = 0, late = 0;
+const ready = new Map(); let hit = 0, late = 0, rush = null;
 // 网页渲染没有边缘平滑，低精度放大后描边像台阶：在最后合成那一步补上（只改 3D 画面，界面文字不受影响）
 // 平滑每帧要花几毫秒：跟得上才开。连着 1.5 秒跟不上就关，稳了再试着开，每失败一次等更久
 let aaOn = 1;
@@ -96,7 +96,8 @@ function hook(g) {
 	g.attachShader = (p, s) => { (p.__s = p.__s || []).push(s); P.attachShader.call(g, p, s); };
 	g.transformFeedbackVaryings = (p, v, m) => { p.__f = Array.from(v).join(); P.transformFeedbackVaryings.call(g, p, v, m); };
 	g.linkProgram = (p) => {
-		const s = p.__s, k = s[0].__k === V ? s[0].__t + '\0' + s[1].__t : s[1].__t + '\0' + s[0].__t, L = ready.get(k + '\0' + (p.__f || ''));
+		const s = p.__s, k = s[0].__k === V ? s[0].__t + '\0' + s[1].__t : s[1].__t + '\0' + s[0].__t, K = k + '\0' + (p.__f || ''); let L = ready.get(K);
+		if (rush && !(L && L.length)) { rush(); L = ready.get(K); }      // 玩家手快，后台还没编到：剩下的一次全交出去并行编
 		if (L && L.length) { p.__r = L.pop(); hit++; return; }
 		late++; s.forEach(comp); P.linkProgram.call(g, p);
 	};
@@ -180,22 +181,29 @@ async function warm() {
 	// 不启用 VR 用的扩展：各家浏览器有的有有的没有，会让着色器源码不一样，预编的就对不上
 	const ge = g.getExtension.bind(g), se = g.getSupportedExtensions.bind(g); g.getExtension = (n) => /multiview/i.test(n) ? null : ge(n); g.getSupportedExtensions = () => se().filter((n) => !/multiview/i.test(n));
 	for (const e of g.getSupportedExtensions()) if (!/lose_context|debug/i.test(e)) g.getExtension(e);
-	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, seen = new Map(); let run = [], done = 0;
-	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = g.createShader(t); s.__t = src(a); g.shaderSource(s, smooth(s.__t)); g.compileShader(s); seen.set(k, s); } return s; };
-	const limit = touch ? 25000 : 40000, end = ([p, k]) => { if (!g.getProgramParameter(p, g.LINK_STATUS)) return; const L = ready.get(k); if (L) L.push(p); else ready.set(k, [p]); };
-	for (let i = 0; i < n || run.length;) {
-		if (performance.now() - t0 > limit) i = n;      // 太慢就先进游戏，剩下的用到再编
-		while (i < n && run.length < 24) {
-			const [v, f, tf] = d.p[i++], p = g.createProgram(), a = mk(g.VERTEX_SHADER, v), b = mk(g.FRAGMENT_SHADER, f); g.attachShader(p, a); g.attachShader(p, b);
-			if (tf) g.transformFeedbackVaryings(p, tf[0], tf[1]);
-			g.linkProgram(p); run.push([p, a.__t + '\0' + b.__t + '\0' + (tf ? tf[0].join() : '')]);
-		}
-		g.flush(); await wait(12);
-		if (x) run = run.filter((q) => { if (!g.getProgramParameter(q[0], x.COMPLETION_STATUS_KHR)) return true; end(q); done++; return false; });
-		else if (run.length) { end(run.shift()); done++; }
-		sh = done / n; show();
+	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, need = Math.min(d.t || n, n), seen = new Map(); let run = [], done = 0, i = 0;
+	// 全用原版函数：放人进去之后 g 上的函数会被换掉，后台还要接着编
+	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = P.createShader.call(g, t); s.__t = src(a); P.shaderSource.call(g, s, smooth(s.__t)); P.compileShader.call(g, s); seen.set(k, s); } return s; };
+	const limit = touch ? 25000 : 40000;
+	const add = () => {      // 一交出去就登记：引擎要用时还没编完，等的也只是剩下那一点
+		const [v, f, tf] = d.p[i++], p = P.createProgram.call(g), a = mk(g.VERTEX_SHADER, v), b = mk(g.FRAGMENT_SHADER, f); P.attachShader.call(g, p, a); P.attachShader.call(g, p, b);
+		if (tf) P.transformFeedbackVaryings.call(g, p, tf[0], tf[1]);
+		P.linkProgram.call(g, p); const k = a.__t + '\0' + b.__t + '\0' + (tf ? tf[0].join() : ''), L = ready.get(k); if (L) L.push(p); else ready.set(k, [p]); run.push(p);
+	};
+	const poll = () => { run = run.filter((p) => { if (P.getProgramParameter.call(g, p, x.COMPLETION_STATUS_KHR) === false) return true; done++; return false; }); };
+	while ((i < need || run.length) && performance.now() - t0 < limit) {      // 先编标题要用的
+		while (i < need && run.length < 24) add();
+		P.flush.call(g); await wait(12);
+		if (x) poll(); else if (run.length) { P.getProgramParameter.call(g, run.shift(), g.LINK_STATUS); done++; }
+		sh = Math.min(done / need, 1); show();
 	}
-	seen.forEach((s) => g.deleteShader(s)); hook(g); lean(g); if (touch) half(g); console.log('着色器预热', done, '/', n, Math.round(performance.now() - t0), 'ms', JSON.stringify(g.getContextAttributes()));
+	const clean = () => seen.forEach((s) => P.deleteShader.call(g, s));
+	hook(g); lean(g); if (touch) half(g); console.log('着色器预热', done, '/', need, Math.round(performance.now() - t0), 'ms');
+	if (!x) clean(); else rush = () => { rush = null; while (i < n) add(); P.flush.call(g); };
+	if (x) (async () => {      // 其余的趁看标题、逛大厅时编，一次只排几个，不抢画面
+		while (i < n || run.length) { while (i < n && run.length < (touch ? 4 : 6)) add(); P.flush.call(g); await wait(40); poll(); }
+		rush = null; clean(); console.log('着色器全部备好', done, '/', n, Math.round(performance.now() - t0), 'ms');
+	})();
 	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
 }
 (async function () {
