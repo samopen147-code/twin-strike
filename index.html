@@ -35,7 +35,7 @@ h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;le
 <div id="turn"><div></div><span id="turnt">请把手机横过来玩</span></div>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26953232,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26953360,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
 const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
 	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
@@ -209,7 +209,7 @@ async function warm() {
 	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
 }
 // 引擎和主包存成 gzip 分段（Cloudflare 单个文件最大 25 MB），引擎来要的时候接起来现场解开。装发布.py 会把 VER 换成内容指纹
-const VER = '9103d095ae', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
+const VER = '02ab314992', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
 if (VER) window.fetch = async (u, o) => {
 	const n = typeof u === 'string' ? u.split('/').pop() : '', q = PARTS[n]; if (!q) return get(u, o);
 	const rs = await Promise.all(Array.from({length: q[1]}, (_, i) => get(`${u}.${i}.gz?v=${VER}`))), bad = rs.find((r) => !r.ok); if (bad) return bad;
@@ -239,3 +239,4 @@ async function extra(engine) {
 </script>
 </body>
 </html>
+
