@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="description" content="双人合力 TWIN STRIKE：两个人，一道裂谷。单机动作游戏，浏览器直接玩。">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#070a14">
+<meta property="og:title" content="双人合力 TWIN STRIKE"><meta property="og:image" content="cover.webp">
+<title>双人合力 TWIN STRIKE</title>
+<link rel="icon" href="icon.png">
+<link rel="preload" as="image" href="cover.webp">
+<style>
+@font-face{font-family:Smiley;src:url(loader.woff2) format("woff2");font-display:block}
+html,body,#canvas{margin:0;padding:0;border:0}
+body{color:#f5f2ea;background:#070a14;overflow:hidden;touch-action:none;font-family:Smiley,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#canvas{display:block}#canvas:focus{outline:none}
+#load{position:fixed;inset:0;z-index:5;background:#070a14 url(cover.webp) 60% 40%/cover;transition:opacity .7s}
+#load::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,7,16,.82),rgba(5,7,16,.25) 45%,transparent 65%),linear-gradient(0deg,rgba(5,7,16,.85),transparent 40%)}
+#box{position:absolute;z-index:1;left:max(5vw,env(safe-area-inset-left));bottom:max(7vh,env(safe-area-inset-bottom));width:min(520px,80vw)}
+h1{margin:0;font-weight:400;font-size:min(92px,17vh);line-height:1.05;padding-left:.28em;border-left:.12em solid #ff4545}
+h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;letter-spacing:.04em}
+#bar{height:8px;background:rgba(255,255,255,.16);transform:skewX(-20deg)}#bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff4545,#ffcc6b);transition:width .25s}
+#msg{margin:.7em 0 0;font-size:min(20px,4.4vh);color:#c9d3e6;min-height:1.4em}
+#go{display:none;cursor:pointer;border:0;font:inherit;font-size:min(36px,7vh);color:#f5f2ea;background:#e02d35;padding:.42em 1.5em;transform:skewX(-12deg);animation:p 1.6s infinite alternate}#go:hover{background:#ff4a4a}#go b{display:block;transform:skewX(12deg);font-weight:400}
+@keyframes p{to{filter:brightness(1.25)}}
+#turn{display:none;position:fixed;inset:0;z-index:9;background:#070a14;align-items:center;justify-content:center;flex-direction:column;font-size:24px;text-align:center}
+#turn div{width:54px;height:92px;border:4px solid #ffcc6b;border-radius:10px;margin-bottom:28px;animation:r 2s infinite}@keyframes r{40%,100%{transform:rotate(90deg)}}
+@media (orientation:portrait) and (pointer:coarse){#turn{display:flex}}
+</style>
+
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="load"><div id="box"><h1 id="t1">双人合力</h1><h2 id="t2">TWIN STRIKE</h2><div id="bar"><i id="fill"></i></div><button id="go"><b id="gob">开始游戏</b></button><p id="msg"></p></div></div>
+<div id="turn"><div></div><span id="turnt">请把手机横过来玩</span></div>
+<script src="index.js"></script>
+<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":36934984,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
+const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
+	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
+if (!zh) { $('t1').textContent = 'TWIN STRIKE'; $('t2').textContent = 'Two fighters. One rift.'; $('turnt').textContent = 'Please rotate your phone'; $('gob').textContent = S.go; document.title = 'TWIN STRIKE'; }
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function fail(e) { console.error(e); $('bar').style.display = 'none'; $('go').style.display = 'none'; $('msg').textContent = S.bad + (e && e.message ? '（' + e.message.slice(0, 120) + '）' : ''); }
+
+// 提前多线程编译全部着色器：在游戏自己的画布里编好，游戏要用同一份源码时直接拿成品，进关不用等
+let sh = 0, dl = 0;
+function show() { $('fill').style.width = (dl * 70 + sh * 30) + '%'; $('msg').textContent = dl < 1 ? `${S.dl} ${Math.round(dl * 100)}%` : `${S.sh} ${Math.round(sh * 100)}%`; }
+const ready = new Map(); let hit = 0, late = 0;
+function hook(g) {
+	const P = WebGL2RenderingContext.prototype, V = g.VERTEX_SHADER, real = (p) => (p && p.__r) || p;
+	for (const m of ['useProgram', 'getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'uniformBlockBinding', 'getActiveUniform', 'getActiveUniformBlockParameter', 'getActiveUniformBlockName', 'getActiveUniforms', 'getUniformIndices', 'getAttribLocation', 'getActiveAttrib', 'getFragDataLocation', 'getUniform', 'validateProgram', 'getTransformFeedbackVarying', 'isProgram']) { const f = P[m]; g[m] = function (p, x, y) { p = real(p); return x === undefined ? f.call(g, p) : y === undefined ? f.call(g, p, x) : f.call(g, p, x, y); }; }
+	g.createShader = (t) => { const s = P.createShader.call(g, t); s.__k = t; return s; };
+	g.shaderSource = (s, t) => { s.__t = t; P.shaderSource.call(g, s, t); };
+	g.compileShader = () => {};      // 先不编：多半用不上
+	const comp = (s) => { if (!s.__c) { s.__c = 1; P.compileShader.call(g, s); } };
+	g.getShaderParameter = (s, k) => { if (k === g.COMPILE_STATUS && !s.__c) return true; return P.getShaderParameter.call(g, s, k); };
+	g.attachShader = (p, s) => { (p.__s = p.__s || []).push(s); P.attachShader.call(g, p, s); };
+	g.transformFeedbackVaryings = (p, v, m) => { p.__f = Array.from(v).join(); P.transformFeedbackVaryings.call(g, p, v, m); };
+	g.linkProgram = (p) => {
+		const s = p.__s, k = s[0].__k === V ? s[0].__t + '\0' + s[1].__t : s[1].__t + '\0' + s[0].__t, L = ready.get(k + '\0' + (p.__f || ''));
+		if (L && L.length) { p.__r = L.pop(); hit++; return; }
+		late++; s.forEach(comp); P.linkProgram.call(g, p);
+	};
+	// 引擎每帧收尾都要问一次显卡「裁剪开着吗」「现在画到哪」，一问就得等显卡画完（每帧白等约 17 毫秒）。自己记着，不问
+	let sc = false, fb = null; const D = g.DRAW_FRAMEBUFFER_BINDING, ST = g.SCISSOR_TEST, RF = g.READ_FRAMEBUFFER;
+	g.enable = (c) => { if (c === ST) sc = true; P.enable.call(g, c); }; g.disable = (c) => { if (c === ST) sc = false; P.disable.call(g, c); };
+	g.bindFramebuffer = (t, f) => { if (t !== RF) fb = f; P.bindFramebuffer.call(g, t, f); };
+	g.deleteFramebuffer = (f) => { if (f === fb) fb = null; P.deleteFramebuffer.call(g, f); };
+	g.getParameter = (k) => k === ST ? sc : k === D ? fb : P.getParameter.call(g, k);
+	g.deleteProgram = (p) => { if (p && p.__r) P.deleteProgram.call(g, p.__r); P.deleteProgram.call(g, p); };
+}
+// 状态记忆：引擎每帧发七千多条绘图状态指令，大多和上次一样。值没变就不发，顶点设置攒到真正画的时候只补差别
+function lean(g) {
+	const P = WebGL2RenderingContext.prototype, AB = g.ARRAY_BUFFER, UB = g.UNIFORM_BUFFER, own = (m) => { const f = Object.prototype.hasOwnProperty.call(g, m) ? g[m] : P[m]; return (...a) => f.apply(g, a); };
+	// 贴图
+	const T0 = g.TEXTURE0, act = own('activeTexture'), bt = own('bindTexture'); let unit = 0, rUnit = 0; const tex = new Map();
+	const sync = () => { if (rUnit !== unit) { act(T0 + unit); rUnit = unit; } };
+	g.activeTexture = (u) => { unit = u - T0; };
+	g.bindTexture = (t, x) => { const k = unit * 65536 + t; if (tex.get(k) === x) return; sync(); tex.set(k, x); bt(t, x); };
+	for (const m of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'texStorage2D', 'texStorage3D', 'compressedTexImage2D', 'compressedTexSubImage2D', 'compressedTexImage3D', 'compressedTexSubImage3D', 'copyTexImage2D', 'copyTexSubImage2D', 'copyTexSubImage3D', 'generateMipmap', 'texParameteri', 'texParameterf', 'getTexParameter']) { const f = own(m); g[m] = (...a) => { sync(); return f(...a); }; }
+	const dt = own('deleteTexture'); g.deleteTexture = (x) => { for (const [k, v] of tex) if (v === x) tex.delete(k); dt(x); };
+	// 缓冲
+	const bb = own('bindBuffer'), bbb = own('bindBufferBase'), bbr = own('bindBufferRange'); let ab = null, rAb = null, ub = null; const base = [];
+	const syncAb = () => { if (rAb !== ab) { bb(AB, ab); rAb = ab; } };
+	g.bindBuffer = (t, b) => { if (t === AB) { ab = b; return; } if (t === UB) { if (ub === b) return; ub = b; } bb(t, b); };
+	g.bindBufferBase = (t, i, b) => { if (t === UB) { if (base[i] === b) { g.bindBuffer(UB, b); return; } base[i] = b; ub = b; } else if (b && rAb === b) { bb(AB, null); rAb = null; } bbb(t, i, b); };
+	g.bindBufferRange = (t, i, b, o, z) => { if (t === UB) { base[i] = undefined; ub = b; } bbr(t, i, b, o, z); };
+	for (const m of ['bufferData', 'bufferSubData', 'getBufferSubData', 'copyBufferSubData', 'getBufferParameter']) { const f = own(m); g[m] = (...a) => { syncAb(); return f(...a); }; }
+	const db = own('deleteBuffer'); g.deleteBuffer = (b) => { if (ab === b) ab = null; if (rAb === b) rAb = null; if (ub === b) ub = null; for (let i = 0; i < base.length; i++) if (base[i] === b) base[i] = undefined; db(b); };
+	// 顶点
+	const V0 = {}, bva = own('bindVertexArray'), en = own('enableVertexAttribArray'), di = own('disableVertexAttribArray'), dv = own('vertexAttribDivisor'), vp = own('vertexAttribPointer'), vi = own('vertexAttribIPointer'); let vao = V0, rVao = V0;
+	const at = (i) => { const L = vao.__a || (vao.__a = []); vao.__d = (vao.__d || 0) | (1 << i); return L[i] || (L[i] = {e: false, re: false, v: 0, rv: 0, p: null, r: null}); };
+	const syncV = () => { if (rVao !== vao) { bva(vao === V0 ? null : vao); rVao = vao; } };
+	g.bindVertexArray = (v) => { vao = v || V0; };
+	g.enableVertexAttribArray = (i) => { at(i).e = true; }; g.disableVertexAttribArray = (i) => { at(i).e = false; }; g.vertexAttribDivisor = (i, d) => { at(i).v = d; };
+	g.vertexAttribPointer = (i, n, t, z, s, o) => { at(i).p = [ab, n, t, z, s, o, 0]; }; g.vertexAttribIPointer = (i, n, t, s, o) => { at(i).p = [ab, n, t, false, s, o, 1]; };
+	const flushV = () => {
+		syncV(); let d = vao.__d; if (!d) return; vao.__d = 0;
+		for (let i = 0; d; i++, d >>>= 1) if (d & 1) {
+			const a = vao.__a[i]; if (a.e !== a.re) { a.re = a.e; (a.e ? en : di)(i); }
+			if (!a.e) continue;
+			const p = a.p, r = a.r; if (p && p !== r) { if (!r || p[0] !== r[0] || p[1] !== r[1] || p[2] !== r[2] || p[3] !== r[3] || p[4] !== r[4] || p[5] !== r[5] || p[6] !== r[6]) { if (rAb !== p[0]) { bb(AB, p[0]); rAb = p[0]; } p[6] ? vi(i, p[1], p[2], p[4], p[5]) : vp(i, p[1], p[2], p[3], p[4], p[5]); } a.r = p; }
+			if (a.v !== a.rv) { a.rv = a.v; dv(i, a.v); }
+		}
+	};
+	for (const m of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) { const f = own(m); g[m] = (...a) => { flushV(); f(...a); }; }
+	const EB = g.ELEMENT_ARRAY_BUFFER, b0 = g.bindBuffer; g.bindBuffer = (t, b) => { if (t === EB) { syncV(); if (vao.__i === b && b) return; vao.__i = b; } b0(t, b); };
+	const dva = own('deleteVertexArray'); g.deleteVertexArray = (v) => { if (vao === v) vao = V0; if (rVao === v) rVao = V0; dva(v); };
+	// 着色器参数
+	const up = own('useProgram'); let prog = null; g.useProgram = (p) => { if (p !== prog) { prog = p; up(p); } };
+	const lp = own('linkProgram'); g.linkProgram = (p) => { if (prog === p) prog = null; lp(p); };
+	for (const m of ['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv', 'uniform1iv', 'uniform2iv', 'uniform3iv', 'uniform4iv', 'uniform1uiv', 'uniform2uiv', 'uniform3uiv', 'uniform4uiv']) { const f = own(m); g[m] = (l, h, o, n) => { if (!l) return; if (n && n <= 16) { let c = l.__v; if (c && c.length === n) { let i = 0; while (i < n && c[i] === h[o + i]) i++; if (i === n) return; } else c = l.__v = new Array(n); for (let i = 0; i < n; i++) c[i] = h[o + i]; } else l.__v = null; l.__s = undefined; f(l, h, o, n); }; }
+	for (const m of ['uniformMatrix4fv', 'uniformMatrix3fv']) { const f = own(m); g[m] = (l, t, h, o, n) => { if (!l) return; if (n && n <= 16) { let c = l.__v; if (c && c.length === n) { let i = 0; while (i < n && c[i] === h[o + i]) i++; if (i === n) return; } else c = l.__v = new Array(n); for (let i = 0; i < n; i++) c[i] = h[o + i]; } else l.__v = null; l.__s = undefined; f(l, t, h, o, n); }; }
+	for (const m of ['uniform1i', 'uniform1ui', 'uniform1f']) { const f = own(m); g[m] = (l, x) => { if (!l || l.__s === x) return; l.__s = x; l.__v = null; f(l, x); }; }
+	// 开关
+	const cap = new Map(), ena = own('enable'), dis = own('disable'); g.enable = (c) => { if (cap.get(c) !== true) { cap.set(c, true); ena(c); } }; g.disable = (c) => { if (cap.get(c) !== false) { cap.set(c, false); dis(c); } };
+	for (const m of ['cullFace', 'depthMask', 'depthFunc', 'colorMask', 'frontFace', 'viewport']) { const f = own(m); let c = null; g[m] = (...a) => { if (c && c.length === a.length && a.every((x, i) => x === c[i])) return; c = a; f(...a); }; }
+}
+async function warm() {
+	const t0 = performance.now(), d = await (await fetch('shaders.json')).json(), P = WebGL2RenderingContext.prototype;
+	const g = $('canvas').getContext('webgl2', {alpha: false, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false, desynchronized: false});
+	if (!g) return;
+	for (const e of g.getSupportedExtensions()) if (!/lose_context|debug/i.test(e)) g.getExtension(e);
+	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, seen = new Map(); let run = [], done = 0;
+	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = g.createShader(t); s.__t = src(a); g.shaderSource(s, s.__t); g.compileShader(s); seen.set(k, s); } return s; };
+	const limit = touch ? 25000 : 40000, end = ([p, k]) => { if (!g.getProgramParameter(p, g.LINK_STATUS)) return; const L = ready.get(k); if (L) L.push(p); else ready.set(k, [p]); };
+	for (let i = 0; i < n || run.length;) {
+		if (performance.now() - t0 > limit) i = n;      // 太慢就先进游戏，剩下的用到再编
+		while (i < n && run.length < 24) {
+			const [v, f, tf] = d.p[i++], p = g.createProgram(), a = mk(g.VERTEX_SHADER, v), b = mk(g.FRAGMENT_SHADER, f); g.attachShader(p, a); g.attachShader(p, b);
+			if (tf) g.transformFeedbackVaryings(p, tf[0], tf[1]);
+			g.linkProgram(p); run.push([p, a.__t + '\0' + b.__t + '\0' + (tf ? tf[0].join() : '')]);
+		}
+		g.flush(); await wait(12);
+		if (x) run = run.filter((q) => { if (!g.getProgramParameter(q[0], x.COMPLETION_STATUS_KHR)) return true; end(q); done++; return false; });
+		else if (run.length) { end(run.shift()); done++; }
+		sh = done / n; show();
+	}
+	seen.forEach((s) => g.deleteShader(s)); hook(g); lean(g); console.log('着色器预热', done, '/', n, Math.round(performance.now() - t0), 'ms', JSON.stringify(g.getContextAttributes()));
+	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
+}
+(async function () {
+	const miss = Engine.getMissingFeatures({threads: false}); if (miss.length) { fail(new Error(miss.join(' '))); return; }
+	GODOT_CONFIG.onProgress = (a, b) => { if (b > 0) { dl = Math.min(a / b, 1); show(); } };
+	const engine = new Engine(GODOT_CONFIG), exe = GODOT_CONFIG.executable, pack = GODOT_CONFIG.mainPack || exe + '.pck'; show();
+	try {
+		await Promise.all([engine.init(exe).then(() => engine.preloadFile(pack, pack)).then(() => { dl = 1; show(); }), warm().catch((e) => console.log('预热跳过', e)).then(() => { sh = 1; show(); })]);
+		$('bar').style.display = 'none'; $('msg').textContent = S.ok; $('go').style.display = 'inline-block';
+		if (!GODOT_CONFIG.args.length) await new Promise((r) => { const f = () => { removeEventListener('keydown', f); r(); }; $('go').onclick = f; addEventListener('keydown', f); });
+		if (touch) { try { await document.documentElement.requestFullscreen({navigationUI: 'hide'}); await screen.orientation.lock('landscape'); } catch (e) { /* iPhone 不支持，照样能玩 */ } }
+		$('go').style.display = 'none'; $('msg').textContent = S.st; await wait(60);
+		await engine.start({args: ['--main-pack', pack].concat(GODOT_CONFIG.args), canvas: $('canvas')});
+		$('load').style.opacity = 0; await wait(750); $('load').remove(); $('canvas').focus();
+	} catch (e) { fail(e); }
+})();
+</script>
+</body>
+</html>
+
