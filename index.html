@@ -35,7 +35,7 @@ h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;le
 <div id="turn"><div></div><span id="turnt">请把手机横过来玩</span></div>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":36936632,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":36936664,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
 const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
 	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
@@ -121,6 +121,8 @@ async function warm() {
 	const t0 = performance.now(), d = await (await fetch('shaders.json')).json(), P = WebGL2RenderingContext.prototype;
 	const g = $('canvas').getContext('webgl2', {alpha: false, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false, desynchronized: false});
 	if (!g) return;
+	// 不启用 VR 用的扩展：各家浏览器有的有有的没有，会让着色器源码不一样，预编的就对不上
+	const ge = g.getExtension.bind(g), se = g.getSupportedExtensions.bind(g); g.getExtension = (n) => /multiview/i.test(n) ? null : ge(n); g.getSupportedExtensions = () => se().filter((n) => !/multiview/i.test(n));
 	for (const e of g.getSupportedExtensions()) if (!/lose_context|debug/i.test(e)) g.getExtension(e);
 	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, seen = new Map(); let run = [], done = 0;
 	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = g.createShader(t); s.__t = src(a); g.shaderSource(s, s.__t); g.compileShader(s); seen.set(k, s); } return s; };
@@ -157,4 +159,3 @@ async function warm() {
 </script>
 </body>
 </html>
-
