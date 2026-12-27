@@ -25,21 +25,24 @@ h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;le
 @keyframes p{to{filter:brightness(1.25)}}
 #turn{display:none;position:fixed;inset:0;z-index:9;background:#070a14;align-items:center;justify-content:center;flex-direction:column;font-size:24px;text-align:center}
 #turn div{width:54px;height:92px;border:4px solid #ffcc6b;border-radius:10px;margin-bottom:28px;animation:r 2s infinite}@keyframes r{40%,100%{transform:rotate(90deg)}}
-@media (orientation:portrait) and (pointer:coarse){#turn{display:flex}}
+#turn small{font-size:16px;color:#c9d3e6;margin-top:12px;padding:0 24px}
+@media (orientation:portrait) and (pointer:coarse){.play #turn{display:flex}#load{background-position:62% 0;background-size:auto 72%}#load::after{background:linear-gradient(0deg,#070a14 30%,transparent 62%)}#box{bottom:max(9vh,env(safe-area-inset-bottom));width:84vw;left:8vw}h1{font-size:17vw}h2{font-size:7vw}#msg{font-size:18px}#go{font-size:30px}}
 </style>
 
 </head>
 <body>
 <canvas id="canvas"></canvas>
 <div id="load"><div id="box"><h1 id="t1">双人合力</h1><h2 id="t2">TWIN STRIKE</h2><div id="bar"><i id="fill"></i></div><button id="go"><b id="gob">开始游戏</b></button><p id="msg"></p></div></div>
-<div id="turn"><div></div><span id="turnt">请把手机横过来玩</span></div>
+<div id="turn"><div></div><span id="turnt">请把手机横过来玩</span><small id="turns">转不过来？在控制中心关掉“方向锁定”</small></div>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26953360,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26954912,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
 const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
 	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
-if (!zh) { $('t1').textContent = 'TWIN STRIKE'; $('t2').textContent = 'Two fighters. One rift.'; $('turnt').textContent = 'Please rotate your phone'; $('gob').textContent = S.go; document.title = 'TWIN STRIKE'; }
+if (!zh) { $('t1').textContent = 'TWIN STRIKE'; $('t2').textContent = 'Two fighters. One rift.'; $('turnt').textContent = 'Please rotate your phone'; $('turns').textContent = 'Not rotating? Turn off orientation lock in Control Center'; $('gob').textContent = S.go; document.title = 'TWIN STRIKE'; }
+// 切到别的标签页、应用：告诉游戏失去焦点，它会自动暂停；回来把键盘交还给画面
+document.addEventListener('visibilitychange', () => { const c = $('canvas'); if (document.hidden) c.blur(); else if (!$('load')) c.focus(); });
 // 手机切到别的应用再回来，系统可能把画面收走：给一层提示，点一下重新进（存档还在）
 $('canvas').addEventListener('webglcontextlost', () => {
 	if ($('lost')) return;
@@ -209,7 +212,7 @@ async function warm() {
 	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
 }
 // 引擎和主包存成 gzip 分段（Cloudflare 单个文件最大 25 MB），引擎来要的时候接起来现场解开。装发布.py 会把 VER 换成内容指纹
-const VER = '02ab314992', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
+const VER = 'dada873754', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
 if (VER) window.fetch = async (u, o) => {
 	const n = typeof u === 'string' ? u.split('/').pop() : '', q = PARTS[n]; if (!q) return get(u, o);
 	const rs = await Promise.all(Array.from({length: q[1]}, (_, i) => get(`${u}.${i}.gz?v=${VER}`))), bad = rs.find((r) => !r.ok); if (bad) return bad;
@@ -231,6 +234,7 @@ async function extra(engine) {
 		$('bar').style.display = 'none'; $('msg').textContent = S.ok; $('go').style.display = 'inline-block';
 		if (!GODOT_CONFIG.args.length) await new Promise((r) => { const f = () => { removeEventListener('keydown', f); r(); }; $('go').onclick = f; addEventListener('keydown', f); });
 		if (touch) { try { await document.documentElement.requestFullscreen({navigationUI: 'hide'}); await screen.orientation.lock('landscape'); } catch (e) { /* iPhone 不支持，照样能玩 */ } }
+		document.body.classList.add('play');      // 开始之后还竖着，才提示横过来
 		$('go').style.display = 'none'; $('msg').textContent = S.st; await wait(60);
 		await engine.start({args: ['--main-pack', pack].concat(GODOT_CONFIG.args), canvas: $('canvas')});
 		watch(); $('load').style.opacity = 0; await wait(750); $('load').remove(); $('canvas').focus();
