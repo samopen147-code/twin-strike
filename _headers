@@ -1,0 +1,10 @@
+/index.wasm.0.gz
+  Cache-Control: public, max-age=31536000, immutable
+/index.pck.0.gz
+  Cache-Control: public, max-age=31536000, immutable
+/index.pck.1.gz
+  Cache-Control: public, max-age=31536000, immutable
+/audio.pck
+  Cache-Control: public, max-age=31536000, immutable
+/shaders.json
+  Cache-Control: public, max-age=31536000, immutable

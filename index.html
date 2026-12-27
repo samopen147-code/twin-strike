@@ -35,7 +35,7 @@ h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;le
 <div id="turn"><div></div><span id="turnt">请把手机横过来玩</span></div>
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":36936664,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26953232,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
 const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
 	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
@@ -175,7 +175,7 @@ function half(g) {
 	};
 }
 async function warm() {
-	const t0 = performance.now(), d = await (await fetch('shaders.json')).json(), P = WebGL2RenderingContext.prototype;
+	const t0 = performance.now(), d = await (await fetch('shaders.json?v=' + VER)).json(), P = WebGL2RenderingContext.prototype;
 	const g = $('canvas').getContext('webgl2', {alpha: false, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false, desynchronized: false});
 	if (!g) return;
 	// 不启用 VR 用的扩展：各家浏览器有的有有的没有，会让着色器源码不一样，预编的就对不上
@@ -206,12 +206,26 @@ async function warm() {
 	})();
 	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
 }
+// 引擎和主包存成 gzip 分段（Cloudflare 单个文件最大 25 MB），引擎来要的时候接起来现场解开。装发布.py 会把 VER 换成内容指纹
+const VER = '9103d095ae', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
+if (VER) window.fetch = async (u, o) => {
+	const n = typeof u === 'string' ? u.split('/').pop() : '', q = PARTS[n]; if (!q) return get(u, o);
+	const rs = await Promise.all(Array.from({length: q[1]}, (_, i) => get(`${u}.${i}.gz?v=${VER}`))), bad = rs.find((r) => !r.ok); if (bad) return bad;
+	const t = new TransformStream(); (async () => { try { for (const r of rs) await r.body.pipeTo(t.writable, {preventClose: true}); await t.writable.close(); } catch (e) { t.writable.abort(e).catch(() => {}); } })();
+	return new Response(t.readable.pipeThrough(new DecompressionStream('gzip')), {headers: {'Content-Type': q[0]}});
+};
+// 配音和关卡配乐：主包下完才开始下，不耽误进游戏；失败重试几次，实在不行只是没有这些声音
+async function extra(engine) {
+	for (let k = 0; k < 5; k++) try {
+		const r = await fetch('audio.pck?v=' + VER); if (!r.ok) throw new Error(r.status); engine.copyToFS('/tmp/audio.pck', await r.arrayBuffer()); console.log('声音包到了', Math.round(performance.now())); return;
+	} catch (e) { console.log('声音包重试', String(e)); await wait(3000 * (k + 1)); }
+}
 (async function () {
 	const miss = Engine.getMissingFeatures({threads: false}); if (miss.length) { fail(new Error(miss.join(' '))); return; }
 	GODOT_CONFIG.onProgress = (a, b) => { if (b > 0) { dl = Math.min(a / b, 1); show(); } };
 	const engine = new Engine(GODOT_CONFIG), exe = GODOT_CONFIG.executable, pack = GODOT_CONFIG.mainPack || exe + '.pck'; show();
 	try {
-		await Promise.all([engine.init(exe).then(() => engine.preloadFile(pack, pack)).then(() => { dl = 1; show(); }), warm().catch((e) => console.log('预热跳过', e)).then(() => { sh = 1; show(); })]);
+		await Promise.all([engine.init(exe).then(() => engine.preloadFile(pack, pack)).then(() => { dl = 1; show(); extra(engine); }), warm().catch((e) => console.log('预热跳过', e)).then(() => { sh = 1; show(); })]);
 		$('bar').style.display = 'none'; $('msg').textContent = S.ok; $('go').style.display = 'inline-block';
 		if (!GODOT_CONFIG.args.length) await new Promise((r) => { const f = () => { removeEventListener('keydown', f); r(); }; $('go').onclick = f; addEventListener('keydown', f); });
 		if (touch) { try { await document.documentElement.requestFullscreen({navigationUI: 'hide'}); await screen.orientation.lock('landscape'); } catch (e) { /* iPhone 不支持，照样能玩 */ } }
