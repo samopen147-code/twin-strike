@@ -38,8 +38,8 @@ h2{margin:.35em 0 1.1em;font-weight:400;font-size:min(32px,6vh);color:#ffcc6b;le
 <script>
 const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26955328,"index.wasm":15786879},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const zh = (navigator.language || '').toLowerCase().startsWith('zh'), $ = (i) => document.getElementById(i), touch = matchMedia('(pointer:coarse)').matches;
-const S = zh ? {dl: '正在下载', sh: '正在准备画面', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
-	: {dl: 'Downloading', sh: 'Preparing visuals', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
+const S = zh ? {dl: '正在下载', sh: '正在准备画面', slow: '正在准备画面，这个浏览器要久一点，换 Chrome 或 Edge 更快', ok: touch ? '点一下开始，会切到全屏' : '键盘鼠标或手柄都能玩', go: '开始游戏', st: '马上就好…', bad: '这个浏览器打不开，请换新版 Chrome 或 Edge 试试'}
+	: {dl: 'Downloading', sh: 'Preparing visuals', slow: 'Preparing visuals. This browser takes longer; Chrome or Edge is faster.', ok: touch ? 'Tap to play in full screen' : 'Keyboard & mouse or gamepad', go: 'PLAY', st: 'Almost there…', bad: 'This browser cannot run the game. Please try the latest Chrome or Edge.'};
 if (!zh) { $('t1').textContent = 'TWIN STRIKE'; $('t2').textContent = 'Two fighters. One rift.'; $('turnt').textContent = 'Please rotate your phone'; $('turns').textContent = 'Not rotating? Turn off orientation lock in Control Center'; $('gob').textContent = S.go; document.title = 'TWIN STRIKE'; }
 // 切到别的标签页、应用：告诉游戏失去焦点，它会自动暂停；回来把键盘交还给画面
 document.addEventListener('visibilitychange', () => { const c = $('canvas'); if (document.hidden) c.blur(); else if (!$('load')) c.focus(); });
@@ -98,11 +98,20 @@ function hook(g) {
 	const comp = (s) => { if (!s.__c) { s.__c = 1; P.compileShader.call(g, s); } };
 	g.getShaderParameter = (s, k) => { if (k === g.COMPILE_STATUS && !s.__c) return true; return P.getShaderParameter.call(g, s, k); };
 	g.attachShader = (p, s) => { (p.__s = p.__s || []).push(s); P.attachShader.call(g, p, s); };
-	g.transformFeedbackVaryings = (p, v, m) => { p.__f = Array.from(v).join(); P.transformFeedbackVaryings.call(g, p, v, m); };
+	g.transformFeedbackVaryings = (p, v, m) => { p.__f = Array.from(v).join(); p.__m = m; P.transformFeedbackVaryings.call(g, p, v, m); };
+	// 同一种着色器会要好几份，份数不够的后台悄悄补一份；用完的不扔，收回来下次进关接着用
+	const want = []; let busy = 0;
+	const spare = (K, v, f, tf, m) => { want.push([K, v, f, tf, m]); if (busy || !g.getExtension('KHR_parallel_shader_compile')) return; busy = setInterval(() => {
+		const q = want.shift(); if (!q) { clearInterval(busy); busy = 0; return; }
+		const n = P.createProgram.call(g); for (const [t, a] of [[V, q[1]], [g.FRAGMENT_SHADER, q[2]]]) { const s = P.createShader.call(g, t); P.shaderSource.call(g, s, smooth(a)); P.compileShader.call(g, s); P.attachShader.call(g, n, s); P.deleteShader.call(g, s); }
+		if (q[3]) P.transformFeedbackVaryings.call(g, n, q[3].split(','), q[4]); P.linkProgram.call(g, n); P.flush.call(g); const L = ready.get(q[0]); if (L) L.push(n); else ready.set(q[0], [n]);
+	}, 80); };
 	g.linkProgram = (p) => {
-		const s = p.__s, k = s[0].__k === V ? s[0].__t + '\0' + s[1].__t : s[1].__t + '\0' + s[0].__t, K = k + '\0' + (p.__f || ''); let L = ready.get(K);
+		const s = p.__s, k = s[0].__k === V ? s[0].__t + '\0' + s[1].__t : s[1].__t + '\0' + s[0].__t, K = k + '\0' + (p.__f || ''); let L = ready.get(K); p.__K = K;
 		if (rush && !(L && L.length)) { rush(); L = ready.get(K); }      // 玩家手快，后台还没编到：剩下的一次全交出去并行编
+		const more = () => spare(K, ...(s[0].__k === V ? [s[0].__t, s[1].__t] : [s[1].__t, s[0].__t]), p.__f, p.__m);
 		if (L && L.length) { p.__r = L.pop(); hit++; return; }
+		more();
 		late++; s.forEach(comp); P.linkProgram.call(g, p);
 	};
 	// 引擎每帧收尾都要问一次显卡「裁剪开着吗」「现在画到哪」，一问就得等显卡画完（每帧白等约 17 毫秒）。自己记着，不问
@@ -116,7 +125,9 @@ function hook(g) {
 		if (p.__aa === undefined) p.__aa = p.__s.some((s) => s.__t.includes(MAIN)) ? P.getUniformLocation.call(g, p.__r || p, 'aa_on') : null;
 		if (p.__aa) P.uniform1f.call(g, p.__aa, aaOn);
 	};
-	g.deleteProgram = (p) => { if (p && p.__r) P.deleteProgram.call(g, p.__r); P.deleteProgram.call(g, p); };
+	g.deleteProgram = (p) => {
+		if (p && p.__K && P.getProgramParameter.call(g, p.__r || p, g.LINK_STATUS)) { const L = ready.get(p.__K), r = p.__r || p; if (L) L.push(r); else ready.set(p.__K, [r]); if (p.__r) P.deleteProgram.call(g, p); p.__K = null; return; }
+		if (p && p.__r) P.deleteProgram.call(g, p.__r); P.deleteProgram.call(g, p); };
 }
 // 状态记忆：引擎每帧发七千多条绘图状态指令，大多和上次一样。值没变就不发，顶点设置攒到真正画的时候只补差别
 function lean(g) {
@@ -185,10 +196,10 @@ async function warm() {
 	// 不启用 VR 用的扩展：各家浏览器有的有有的没有，会让着色器源码不一样，预编的就对不上
 	const ge = g.getExtension.bind(g), se = g.getSupportedExtensions.bind(g); g.getExtension = (n) => /multiview/i.test(n) ? null : ge(n); g.getSupportedExtensions = () => se().filter((n) => !/multiview/i.test(n));
 	for (const e of g.getSupportedExtensions()) if (!/lose_context|debug/i.test(e)) g.getExtension(e);
-	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, need = Math.min(d.t || n, n), seen = new Map(); let run = [], done = 0, i = 0;
+	const x = g.getExtension('KHR_parallel_shader_compile'), src = (a) => a.map((i) => d.l[i]).join('\n'), n = d.p.length, need = x ? Math.min(d.t || n, n) : n, seen = new Map(); let run = [], done = 0, i = 0;
 	// 全用原版函数：放人进去之后 g 上的函数会被换掉，后台还要接着编
 	const mk = (t, a) => { const k = t + ':' + a.join(); let s = seen.get(k); if (!s) { s = P.createShader.call(g, t); s.__t = src(a); P.shaderSource.call(g, s, smooth(s.__t)); P.compileShader.call(g, s); seen.set(k, s); } return s; };
-	const limit = touch ? 25000 : 40000;
+	const limit = !x ? 120000 : touch ? 25000 : 40000; if (!x) S.sh = S.slow;      // 不能并行编的浏览器（火狐）：在这里全编好，不然点出击会冻住十几秒
 	const add = () => {      // 一交出去就登记：引擎要用时还没编完，等的也只是剩下那一点
 		const [v, f, tf] = d.p[i++], p = P.createProgram.call(g), a = mk(g.VERTEX_SHADER, v), b = mk(g.FRAGMENT_SHADER, f); P.attachShader.call(g, p, a); P.attachShader.call(g, p, b);
 		if (tf) P.transformFeedbackVaryings.call(g, p, tf[0], tf[1]);
@@ -212,7 +223,7 @@ async function warm() {
 	window.shaderStat = () => `现成 ${hit} 现编 ${late}`;
 }
 // 引擎和主包存成 gzip 分段（Cloudflare 单个文件最大 25 MB），引擎来要的时候接起来现场解开。装发布.py 会把 VER 换成内容指纹
-const VER = 'd85dbff1dd', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
+const VER = '7be2d3b15e', PARTS = {'index.wasm': ['application/wasm', 1], 'index.pck': ['application/octet-stream', 2]}, get = window.fetch.bind(window);
 if (VER) window.fetch = async (u, o) => {
 	const n = typeof u === 'string' ? u.split('/').pop() : '', q = PARTS[n]; if (!q) return get(u, o);
 	const rs = await Promise.all(Array.from({length: q[1]}, (_, i) => get(`${u}.${i}.gz?v=${VER}`))), bad = rs.find((r) => !r.ok); if (bad) return bad;
@@ -243,4 +254,3 @@ async function extra(engine) {
 </script>
 </body>
 </html>
-
